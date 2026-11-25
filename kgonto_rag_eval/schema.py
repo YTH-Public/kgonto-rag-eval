@@ -142,9 +142,11 @@ class EvalReport(BaseModel):
 
         rows = []
         for name, s in self.stats.items():
-            valid, passed = s["valid"], sum(r.get(f"{name}__verdict") == "pass" for r in self.rows)
-            rows.append({"지표": name, "방향": _GUIDE[name][2] if name in _GUIDE else "", "기준": self.meta.get("metrics", {}).get(name, {}).get("pass_at"), "통과": passed, "채점": valid,
-                         "통과율": round(passed / valid, 3) if valid else None,
+            valid, verdicts = s["valid"], [r.get(f"{name}__verdict") for r in self.rows if r.get(name) is not None]
+            passed = verdicts.count("pass") if any(verdicts) else None          # 통과를 정하지 않는 지표(숫자만 내는 직접 만든 지표)
+            cut = self.meta.get("metrics", {}).get(name, {}).get("pass_at", 0.8 if name in _GUIDE else None)
+            rows.append({"지표": name, "방향": _GUIDE[name][2] if name in _GUIDE else "", "기준": cut, "통과": passed, "채점": valid,
+                         "통과율": round(passed / valid, 3) if valid and passed is not None else None,
                          "평균": round(s["mean"], 3) if s["mean"] is not None else None, "구간": level(name, s["mean"]),
                          "해당 없음": s.get("not_applicable"), "오류": s.get("errors")})
         return pd.DataFrame(rows)

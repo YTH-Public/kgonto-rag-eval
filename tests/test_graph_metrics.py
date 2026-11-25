@@ -95,12 +95,91 @@ def test_entity_recall_ignores_direction_and_normalizes():
     assert one(ds(triples=[], entities=["가", "나"], gold_entities=["가", "다"]), GraphEntityRecall())["score"] == 0.5
 
 
+def vote(score, *evidence, source="?", target="?"):
+    return {"asked_source": source, "asked_target": target, "evidence": list(evidence), "reason": "r", "score": score}
+
+
+def test_relevance_evidence_numbers():
+    assert one(ds(triples=[A]), GraphContextRelevance(), Judge(vote(2, 9), vote(2, 1)))["status"] == "error"     # 없는 번호
+    assert one(ds(triples=[A]), GraphContextRelevance(), Judge(vote(2, 1), vote(1)))["status"] == "error"        # 번호 없이 점수
+    assert one(ds(triples=[A]), GraphContextRelevance(), Judge(vote(0), vote(0)))["score"] == 0
+
+
+def test_direction_is_checked_by_code():
+    back = [A[::-1]]                                                       # 영 제30조 -위임-> 법 제29조
+    r = one(ds(triples=back), GraphContextRelevance(), Judge(*[vote(2, 1, source="법 제29조")] * 2))
+    assert r["score"] == 0 and r["details"]["direction_fixed"]
+    assert one(ds(triples=[A, B]), GraphContextRelevance(), Judge(*[vote(2, 1, 2, source="법 제29조")] * 2))["score"] == 1     # 이어진 경로
+    assert one(ds(triples=[A]), GraphContextRelevance(), Judge(*[vote(2, 1, target="영 제30조")] * 2))["score"] == 1
+    assert one(ds(triples=[A]), GraphContextRelevance(), Judge(*[vote(2, 1, source="개인정보 보호법 29조")] * 2))["score"] == 1   # 이름이 다르면 건드리지 않음
+    c = claim("supported", [1], source="법 제29조", target="영 제30조")
+    assert one(ds(triples=back), GraphFaithfulness(), fj(c))["details"]["items"][0]["label"] == "contradicted"
+    assert one(ds(triples=[A]), GraphFaithfulness(), fj(c))["score"] == 1
+
+
+def test_paths_only_and_text_only_are_searches():
+    d = ds(paths=[[A, B]], gold_triples=[A, B])
+    assert one(d, GraphEvidenceRecall())["score"] == 1 and one(d, GraphEntityRecall())["score"] == 1
+    assert one(ds(paths=[]), GraphContextRelevance())["score"] == 0
+    assert one(ds(triples=None, contexts=["본문"]), GraphContextRelevance(), Judge(vote(2, 1), vote(2, 1)))["score"] == 1
+    assert one(ds(triples=None, contexts=[]), GraphFaithfulness(), fj(claim("not_in_evidence")))["score"] == 0
+
+
+def test_blank_values_are_input_errors():
+    for kw in ({"triples": [{"text": "  "}]}, {"entities": [""]}, {"gold_entities": [" "]}):
+        with pytest.raises(ValueError, match="비어"):
+            ds(**kw)
+
+
+def test_numpy_and_pandas_cells():
+    np, pd = pytest.importorskip("numpy"), pytest.importorskip("pandas")
+    a = np.arange(2000); b = a.copy(); b[1000] = -1
+    assert cy([{"v": a}], [{"v": b}])["score"] == 0 and cy([{"v": a}], [{"v": a.copy()}])["score"] == 1
+    assert cy([{"v": np.int64(3)}], [{"v": 3}])["score"] == 1
+    nan = pd.DataFrame([{"n": float("nan")}])
+    assert cy(nan, nan)["score"] == 1 and cy(nan, [{"n": None}])["score"] == 1 and cy(nan, [{"n": 0}])["score"] == 0
+    with pytest.raises(ValueError, match="비교할 수 없습니다"):
+        cy([{"v": object()}], [{"v": 1}])
+    with pytest.raises(ValueError, match="tolist"):
+        ds(triples=np.array([A]))
+
+
+def test_column_order_in_dicts_does_not_matter():
+    made = [{"a": 1, "b": 2}, {"b": 4, "a": 3}]
+    assert cy(made, [{"a": 1, "b": 2}, {"a": 3, "b": 4}], by="name")["score"] == 1
+    assert cy(made, [{"a": 1, "b": 2}, {"a": 3, "b": 4}])["score"] == 1
+
+
+def test_quote_must_not_cut_numbers():
+    data = to_kg_dataset([{"chunk_id": "d", "source": "지원율", "relation": "값", "target": "5%"}], [{"id": "d", "text": "지원율은 15%다."}])
+    d = evaluate(data, [TripleFaithfulness({"값": "수치"})], llm=Judge(verdicts("맞음", quote="5%"))).explain("d", "triple_faithfulness")
+    assert d["score"] == 0 and d["details"]["counts"]["확인 필요"] == 1
+
+
+def test_pass_table_for_own_metrics():
+    pytest.importorskip("pandas")
+    from kgonto_rag_eval import metric
+
+    @metric
+    def number(sample):
+        return 1.0
+
+    @metric
+    def yes(sample):
+        return True
+
+    t = evaluate(ds(triples=[A]), [number, yes]).pass_table().set_index("지표")
+    assert t.loc["number", "통과"] is None or t.loc["number", "통과"] != t.loc["number", "통과"]      # 정하지 않음
+    assert t.loc["yes", "통과"] == 1
+    assert "pass_at" not in evaluate(ds(triples=[A]), [number]).meta["metrics"]["number"]
+
+
 def test_context_relevance_two_votes_and_failures():
-    j = Judge({"reason": "r", "score": 2}, {"reason": "r", "score": 1})
+    j = Judge(vote(2, 1, 2), vote(1, 1))
     r = one(ds(triples=[A, B]), GraphContextRelevance(meanings={"위임": "맡김"}), j)
-    assert r["score"] == 0.75 and r["verdict"] == "pass" and r["details"]["votes"] == [2, 1]
+    assert r["score"] == 0.75 and r["verdict"] == "pass" and [v["score"] for v in r["details"]["votes"]] == [2, 1]
     assert "[1] 법 제29조 -위임-> 영 제30조" in j.sent[0][1].content and "- 위임: 맡김" in j.sent[0][1].content
-    r = one(ds(triples=[A]), GraphContextRelevance(), Judge({"reason": "r", "score": 2}, RuntimeError("끊김")))
+    r = one(ds(triples=[A]), GraphContextRelevance(), Judge(vote(2, 1), RuntimeError("끊김")))
     assert r["score"] is None and r["status"] == "error"                       # 한 번만 성공하면 점수 없음
     assert one(ds(triples=[]), GraphContextRelevance())["score"] == 0
     assert one(ds(triples=None), GraphContextRelevance())["status"] == "not_applicable"
@@ -108,22 +187,36 @@ def test_context_relevance_two_votes_and_failures():
 
 
 # ---------------------------------------------------------------- 답
-def claim(label, evidence=(), text="c"):
-    return {"claim": text, "label": label, "evidence": list(evidence), "reason": "r"}
+def claim(label, evidence=(), text="c", source="", target=""):
+    return {"claim": text, "source": source, "target": target, "label": label, "evidence": list(evidence)}
+
+
+def fj(*claims):
+    """주장 뽑기 -> 판정 두 번 부르는 가짜 판정 모델"""
+    return Judge({"claims": [{k: c[k] for k in ("claim", "source", "target")} for c in claims]},
+                 {"items": [{"index": i, "reason": "r", "label": c["label"], "evidence": c["evidence"]} for i, c in enumerate(claims, 1)]})
 
 
 def test_faithfulness_counts_and_checks():
-    r = one(ds(triples=[A, B]), GraphFaithfulness(), Judge({"claims": [claim("supported", [1, 2]), claim("not_in_evidence")]}))
+    r = one(ds(triples=[A, B]), GraphFaithfulness(), fj(claim("supported", [1, 2]), claim("not_in_evidence")))
     assert r["score"] == 0.5 and r["verdict"] == "partial"
     assert r["details"]["items"][0]["evidence"] == ["법 제29조 -위임-> 영 제30조", "영 제30조 -위임-> 고시"]
-    assert one(ds(triples=[A]), GraphFaithfulness(), Judge({"claims": [claim("supported", [9])]}))["status"] == "error"
-    assert one(ds(triples=[A]), GraphFaithfulness(), Judge({"claims": [claim("supported")]}))["status"] == "error"
+    assert one(ds(triples=[A]), GraphFaithfulness(), fj(claim("supported", [9])))["status"] == "error"
+    assert one(ds(triples=[A]), GraphFaithfulness(), fj(claim("supported")))["status"] == "error"
     assert one(ds(triples=[A]), GraphFaithfulness(), Judge({"claims": []}))["status"] == "not_applicable"       # 거절
-    assert one(ds(triples=[]), GraphFaithfulness(), Judge({"claims": [claim("not_in_evidence")]}))["score"] == 0
+    assert one(ds(triples=[]), GraphFaithfulness(), fj(claim("not_in_evidence")))["score"] == 0
+
+
+def test_faithfulness_claims_without_evidence_and_all_judged():
+    j = fj(claim("supported", [1]))
+    one(ds(triples=[A]), GraphFaithfulness(), j)
+    assert "위임" not in j.sent[0][1].content.split("질문:")[1].split("답:")[1] and "[1]" not in j.sent[0][1].content      # 주장을 뽑을 때 근거를 보여 주지 않음
+    j = Judge({"claims": [{"claim": "a", "source": "", "target": ""}] * 2}, {"items": [{"index": 1, "reason": "r", "label": "supported", "evidence": [1]}]})
+    assert one(ds(triples=[A]), GraphFaithfulness(), j)["status"] == "error"                                              # 판정 빠짐
 
 
 def test_faithfulness_numbers_texts_after_triples():
-    j = Judge({"claims": [claim("supported", [2])]})
+    j = fj(claim("supported", [2]))
     r = one(ds(triples=[A], contexts=["본문 글"]), GraphFaithfulness(), j)
     assert r["details"]["items"][0]["evidence"] == ["본문 글"]
 
@@ -253,11 +346,14 @@ def test_suggest_cut():
         suggest_cut(rep, "graph_evidence_recall", {"Q0": True})
     with pytest.raises(KeyError):
         suggest_cut(rep, "graph_evidence_recall", {"Q0": True, "없음": False})
+    for bad in (2, True, -0.1):
+        with pytest.raises(ValueError, match="비율"):
+            suggest_cut(rep, "graph_evidence_recall", labels, max_wrong_pass=bad)
 
 
 def test_fake_judges_do_not_look_good():
     """전부 지지 · 전부 확인 불가라고 하는 판정기는 근거 번호 · 문구 검사에 걸리거나 낮은 점수"""
-    assert one(ds(triples=[A]), GraphFaithfulness(), Judge({"claims": [claim("supported")]}))["score"] is None
+    assert one(ds(triples=[A]), GraphFaithfulness(), fj(claim("supported")))["score"] is None
     d = evaluate(kg(relations=REL[:1], texts=TXT), [TripleFaithfulness({"공급": "판다"})], llm=Judge(verdicts("확인 불가"))).explain("d1", "triple_faithfulness")
     assert d["score"] == 0
 

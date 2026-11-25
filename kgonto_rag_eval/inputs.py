@@ -80,7 +80,7 @@ def as_fact(item: Any, where: str) -> tuple:
     """관계 하나 -> (출발, 관계, 도착), 글 근거 {"text": ...} -> ("글", 내용)"""
     if isinstance(item, dict):
         if set(item) == {"text"}:
-            return "글", _text(item["text"], where)
+            return "글", _filled(item["text"], where)
         s, o = ("subject", "object") if "subject" in item else ("source", "target")
         if not {s, "relation", o} <= set(item):
             raise ValueError(f"{where} 사전에는 source · relation · target (또는 text)이 있어야 합니다: {list(item)}")
@@ -94,9 +94,31 @@ def as_fact(item: Any, where: str) -> tuple:
 
 
 def _list(value: Any, where: str) -> list:
-    if isinstance(value, (str, bytes, dict)) or not isinstance(value, (list, tuple)):
-        raise ValueError(f"{where} 칸은 목록이어야 합니다: {value!r}"[:200])
+    if not isinstance(value, (list, tuple)):
+        hint = " (numpy 배열이면 .tolist() 로 바꾸세요)" if hasattr(value, "tolist") else ""
+        raise ValueError(f"{where} 칸은 목록이어야 합니다{hint}: {value!r}"[:200])
     return list(value)
+
+
+def _filled(value: Any, where: str) -> str:
+    if not _text(value, where).strip():
+        raise ValueError(f"{where} 값이 비어 있습니다(없으면 None, 못 찾았으면 빈 목록 [] 을 쓰세요).")
+    return value
+
+
+def _cell(value: Any, where: str) -> Any:
+    """Cypher 결과의 값 하나 -> 비교할 수 있는 값. numpy · pandas 값은 파이썬 값으로, 빈 값(NaN · NA)은 None 으로"""
+    if hasattr(value, "tolist") and not isinstance(value, (str, bytes)):     # numpy 값 · 배열
+        value = value.tolist()
+    if isinstance(value, dict):
+        return {k: _cell(v, where) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_cell(v, where) for v in value]
+    if _missing(value):
+        return None
+    if value is None or isinstance(value, (str, bool, int, float)) or hasattr(value, "isoformat") or hasattr(value, "iso_format"):
+        return value
+    raise ValueError(f"{where} 의 값을 비교할 수 없습니다({type(value).__name__}). 글자 · 숫자 · 목록 · 사전으로 바꿔 넣으세요. 예: node['name']")
 
 
 def _is_triple(item: Any) -> bool:
@@ -119,7 +141,7 @@ def _graph_input(record: dict, columns: dict, where: str) -> dict:
             if any(not b for b in out["gold_bundles"]):
                 raise ValueError(f"{at} 에 빈 묶음이 있습니다.")
         elif key in ("entities", "gold_entities"):
-            out[key] = [_text(v, at) for v in _list(value, at)]
+            out[key] = [_filled(v, at) for v in _list(value, at)]
         elif key == "paths":
             paths = [[as_fact(f, f"{at}[{j}]") for f in _list(p, f"{at}[{j}]")] for j, p in enumerate(_list(value, at))]
             for j, path in enumerate(paths):
@@ -130,7 +152,7 @@ def _graph_input(record: dict, columns: dict, where: str) -> dict:
             rows = value.to_dict(orient="records") if hasattr(value, "columns") else _list(value, at)
             if not all(isinstance(r, dict) for r in rows):
                 raise ValueError(f"{at} 의 행은 사전이어야 합니다.")
-            out[key] = [dict(r) for r in rows]
+            out[key] = [{k: _cell(v, at) for k, v in r.items()} for r in rows]
         elif key == "gold_facts":
             out[key] = _list(value, at)
         else:
@@ -154,7 +176,10 @@ def to_kg_dataset(relations, texts=None, gold=None, *, by: Optional[str] = "chun
         for i, r in enumerate(table):
             if by is not None and (by not in r or _missing(r[by]) or not str(r[by]).strip()):
                 raise KeyError(f"{what}의 {i}번째 줄에 원문 번호 '{by}' 가 없습니다.")
-            out.append(("" if by is None else str(r[by]), as_fact(r, f"{what}의 {i}번째 줄")))
+            fact = as_fact(r, f"{what}의 {i}번째 줄")
+            if len(fact) != 3:
+                raise ValueError(f"{what}의 {i}번째 줄이 관계가 아닙니다: {r}"[:200])
+            out.append(("" if by is None else str(r[by]), fact))
         return out
 
     made, want = rows(relations, "관계 표"), rows(gold, "정답 표")
@@ -243,7 +268,7 @@ def to_dataset(records, *, question: str = "question", answer: str = "answer", c
             if source is not None:
                 _add(row["metadata"], "retrieved_ids", [value for _, value in pairs], where)
         graph = _graph_input(record, {k: v for k, v in graph_columns.items() if v is not None}, where)
-        if graph:
+        if any(v is not None for v in graph_columns.values()):      # 그래프 칸을 하나라도 적었으면 (값이 비었어도 글 근거는 읽게)
             facts_list = graph.pop("gold_facts", None)
             if facts_list is not None:
                 _add(row["metadata"], "expected_facts", facts_list, where)

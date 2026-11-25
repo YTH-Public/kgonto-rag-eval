@@ -139,7 +139,7 @@ def _meta(dataset, metrics, judge, max_workers: int, run_meta: Optional[dict]) -
     for m in metrics:
         config = getattr(m, "__dict__", {})
         info[m.name] = {"class": type(m).__name__, "code_sha": _code_sha(type(m)),
-                        "pass_at": getattr(m, "pass_at", 0.8), "config_sha": _sha({k: _part(v) for k, v in config.items()}) if config else None}
+                        **({"pass_at": m.pass_at} if hasattr(m, "pass_at") else {}), "config_sha": _sha({k: _part(v) for k, v in config.items()}) if config else None}
     model = getattr(judge, "model_name", None) or getattr(judge, "model", None)
     return {"package_version": __version__, "created_at": datetime.now().isoformat(timespec="seconds"), "n_samples": len(dataset),
             "metrics": info, "judge": str(model) if model else None,
