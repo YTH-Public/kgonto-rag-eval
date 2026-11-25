@@ -215,11 +215,29 @@ def test_pass_at_and_table():
     data = EvaluationDataset(samples=[s for i, t in enumerate(([A], [A, B])) for s in
                                       to_dataset([{**BASE, "no": f"Q{i}", "triples": t, "gold_triples": [A, B]}], id="no", triples="triples", gold_triples="gold_triples")])
     strict, loose = evaluate(data, [GraphEvidenceRecall()]), evaluate(data, [GraphEvidenceRecall(pass_at=0.5)])
-    assert strict.pass_table().iloc[0][["기준", "통과", "채점"]].tolist() == [1.0, 1, 2]
+    assert strict.pass_table().iloc[0][["방향", "기준", "통과", "채점", "구간"]].tolist() == ["높을수록 좋음", 1.0, 1, 2, "보통"]
     assert loose.pass_table().iloc[0][["기준", "통과"]].tolist() == [0.5, 2]
     for bad in (0, 1.5, True):
         with pytest.raises(ValueError):
             GraphEvidenceRecall(pass_at=bad)
+
+
+def test_metric_guide():
+    pytest.importorskip("pandas")
+    import kgonto_rag_eval.metrics as m
+    from kgonto_rag_eval import metric_guide
+    from kgonto_rag_eval.guide import _GUIDE, DOWN, level
+
+    made = [TripleF1(), OntologyConformance([("a", "b", "c")], {}), TripleFaithfulness({"a": "b"}), GraphEntityRecall(), GraphEvidenceRecall(),
+            GraphContextRelevance(), GraphFaithfulness(), GraphEvidenceCoverage(), CypherExecutionAccuracy(), *m.ALL_METRICS]
+    assert {x.name for x in made} <= set(_GUIDE)                          # 안내 없는 공개 지표가 없음
+    for x in made[:9]:
+        assert _GUIDE[x.name][3] <= x.pass_at + 1e-9 or x.name == "cypher_execution_accuracy"
+    assert [level("graph_evidence_recall", s) for s in (1, 0.7, 0.2, None)] == ["좋음", "보통", "낮음", None]
+    assert [level("wrong_pass", s) for s in (0.1, 0.2, 0.5)] == ["좋음", "보통", "많음"] and level("직접 만든 것", 1) is None
+    table = metric_guide({"graph_faithfulness": 1, "내 지표": 0})
+    assert list(table["방향"]) == ["높을수록 좋음", ""] and "suggest_cut" in table.iloc[1]["좋음"]
+    assert (metric_guide()["방향"] == DOWN).sum() == 6
 
 
 def test_suggest_cut():

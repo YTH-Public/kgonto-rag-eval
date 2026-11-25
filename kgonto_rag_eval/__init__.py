@@ -27,6 +27,7 @@ __all__ = [
     "diagnose",
     "to_kg_dataset",
     "suggest_cut",
+    "metric_guide",
 ]
 __version__ = "0.5.0a1"
 
@@ -39,6 +40,7 @@ _LAZY_EXPORTS = {
     "evaluate_search": ("kgonto_rag_eval.search", "evaluate_search"),
     "to_dataset": ("kgonto_rag_eval.inputs", "to_dataset"),
     "to_kg_dataset": ("kgonto_rag_eval.inputs", "to_kg_dataset"),
+    "metric_guide": ("kgonto_rag_eval.guide", "metric_guide"),
     "suggest_cut": ("kgonto_rag_eval.cut", "suggest_cut"),
     "metric": ("kgonto_rag_eval.metrics.function", "metric"),
     "judge_metric": ("kgonto_rag_eval.metrics.function", "judge_metric"),

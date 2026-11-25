@@ -132,15 +132,20 @@ class EvalReport(BaseModel):
         return pd.DataFrame(self.rows)
 
     def pass_table(self):
-        """지표마다 통과 기준 · 통과한 수 · 통과율 (채점된 문항만 셈, 해당 없음과 오류는 따로)"""
+        """지표마다 방향 · 통과 기준 · 통과한 수 · 통과율 · 평균의 구간 (채점된 문항만 셈, 해당 없음과 오류는 따로)
+
+        기준과 구간은 시작할 때 쓰는 안내값입니다. 자세히: metric_guide(report.summary)
+        """
         import pandas as pd  # pandas 는 선택 의존성
+
+        from .guide import _GUIDE, level
 
         rows = []
         for name, s in self.stats.items():
             valid, passed = s["valid"], sum(r.get(f"{name}__verdict") == "pass" for r in self.rows)
-            rows.append({"지표": name, "기준": self.meta.get("metrics", {}).get(name, {}).get("pass_at"), "통과": passed, "채점": valid,
+            rows.append({"지표": name, "방향": _GUIDE[name][2] if name in _GUIDE else "", "기준": self.meta.get("metrics", {}).get(name, {}).get("pass_at"), "통과": passed, "채점": valid,
                          "통과율": round(passed / valid, 3) if valid else None,
-                         "평균": round(s["mean"], 3) if s["mean"] is not None else None,
+                         "평균": round(s["mean"], 3) if s["mean"] is not None else None, "구간": level(name, s["mean"]),
                          "해당 없음": s.get("not_applicable"), "오류": s.get("errors")})
         return pd.DataFrame(rows)
 
