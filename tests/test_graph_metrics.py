@@ -188,7 +188,7 @@ def verdicts(*labels, quote="가는 나에 공급한다"):
 def test_triple_faithfulness():
     means = {"공급": "판다"}
     j = Judge(verdicts("맞음"), verdicts("틀림"))
-    d = evaluate(kg(relations=REL, texts=TXT), [TripleFaithfulness(means)], llm=j).explain("d1", "triple_faithfulness")
+    d = evaluate(kg(relations=REL, texts=TXT), [TripleFaithfulness(means, per_call=1)], llm=j).explain("d1", "triple_faithfulness")
     assert d["score"] == 0.5 and d["details"]["counts"]["틀림"] == 1 and len(j.sent) == 2
     d = evaluate(kg(relations=REL[:1], texts=TXT), [TripleFaithfulness(means)], llm=Judge(verdicts("맞음", quote="없는 문구"))).explain("d1", "triple_faithfulness")
     assert d["score"] == 0 and d["details"]["counts"]["확인 필요"] == 1
