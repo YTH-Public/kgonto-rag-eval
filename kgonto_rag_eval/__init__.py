@@ -25,8 +25,10 @@ __all__ = [
     "quote_in_source",
     "extract_citations",
     "diagnose",
+    "to_kg_dataset",
+    "suggest_cut",
 ]
-__version__ = "0.4.0"
+__version__ = "0.5.0a1"
 
 _LAZY_EXPORTS = {
     "EvalSample": ("kgonto_rag_eval.schema", "EvalSample"),
@@ -36,6 +38,8 @@ _LAZY_EXPORTS = {
     "run_rag": ("kgonto_rag_eval.inputs", "run_rag"),
     "evaluate_search": ("kgonto_rag_eval.search", "evaluate_search"),
     "to_dataset": ("kgonto_rag_eval.inputs", "to_dataset"),
+    "to_kg_dataset": ("kgonto_rag_eval.inputs", "to_kg_dataset"),
+    "suggest_cut": ("kgonto_rag_eval.cut", "suggest_cut"),
     "metric": ("kgonto_rag_eval.metrics.function", "metric"),
     "judge_metric": ("kgonto_rag_eval.metrics.function", "judge_metric"),
     "default_judge": ("kgonto_rag_eval.llm", "default_judge"),

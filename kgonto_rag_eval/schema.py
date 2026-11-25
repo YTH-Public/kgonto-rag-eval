@@ -131,6 +131,19 @@ class EvalReport(BaseModel):
 
         return pd.DataFrame(self.rows)
 
+    def pass_table(self):
+        """지표마다 통과 기준 · 통과한 수 · 통과율 (채점된 문항만 셈, 해당 없음과 오류는 따로)"""
+        import pandas as pd  # pandas 는 선택 의존성
+
+        rows = []
+        for name, s in self.stats.items():
+            valid, passed = s["valid"], sum(r.get(f"{name}__verdict") == "pass" for r in self.rows)
+            rows.append({"지표": name, "기준": self.meta.get("metrics", {}).get(name, {}).get("pass_at"), "통과": passed, "채점": valid,
+                         "통과율": round(passed / valid, 3) if valid else None,
+                         "평균": round(s["mean"], 3) if s["mean"] is not None else None,
+                         "해당 없음": s.get("not_applicable"), "오류": s.get("errors")})
+        return pd.DataFrame(rows)
+
     def explain(self, sample_id, metric: Optional[str] = None) -> dict:
         """샘플 하나의 점수와 저장해 둔 이유 · 세부를 꺼냅니다(모델을 다시 부르지 않음).
 

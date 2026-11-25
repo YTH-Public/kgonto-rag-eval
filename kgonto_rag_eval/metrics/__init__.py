@@ -10,6 +10,10 @@ from .context_relevance import ContextRelevance
 from .fact_coverage import FactCoverage
 from .faithfulness import Faithfulness
 from .function import judge_metric, metric
+from .graph import (
+    CypherExecutionAccuracy, GraphContextRelevance, GraphEntityRecall, GraphEvidenceCoverage, GraphEvidenceRecall, GraphFaithfulness,
+)
+from .graph_build import OntologyConformance, TripleF1, TripleFaithfulness
 from .similarity import AnswerSimilarity
 
 __all__ = [
@@ -28,6 +32,16 @@ __all__ = [
     "AnswerSimilarity",
     "metric",
     "judge_metric",
+    # 0.5: 지식그래프 RAG (구축 -> 검색 -> 답 -> Cypher)
+    "TripleF1",
+    "OntologyConformance",
+    "TripleFaithfulness",
+    "GraphEntityRecall",
+    "GraphEvidenceRecall",
+    "GraphContextRelevance",
+    "GraphFaithfulness",
+    "GraphEvidenceCoverage",
+    "CypherExecutionAccuracy",
 ]
 
 # 자주 쓰는 기본 묶음

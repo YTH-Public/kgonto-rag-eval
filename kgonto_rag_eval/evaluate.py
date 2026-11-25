@@ -132,11 +132,14 @@ def _meta(dataset, metrics, judge, max_workers: int, run_meta: Optional[dict]) -
     from . import __version__
 
     questions = [[s.sample_id, s.user_input, s.reference, s.metadata.get("expected_facts")] for s in dataset]
+    golds = [{k: v for k, v in (s.metadata.get("graph") or {}).items() if k.startswith("gold") or k == "text"} for s in dataset]
+    if any(golds):                                  # 지식그래프 정답이 있을 때만 (예전 기준선의 해시는 그대로)
+        questions.append(golds)
     info = {}
     for m in metrics:
         config = getattr(m, "__dict__", {})
         info[m.name] = {"class": type(m).__name__, "code_sha": _code_sha(type(m)),
-                        "config_sha": _sha({k: _part(v) for k, v in config.items()}) if config else None}
+                        "pass_at": getattr(m, "pass_at", 0.8), "config_sha": _sha({k: _part(v) for k, v in config.items()}) if config else None}
     model = getattr(judge, "model_name", None) or getattr(judge, "model", None)
     return {"package_version": __version__, "created_at": datetime.now().isoformat(timespec="seconds"), "n_samples": len(dataset),
             "metrics": info, "judge": str(model) if model else None,
