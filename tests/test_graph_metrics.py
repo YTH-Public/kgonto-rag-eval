@@ -95,8 +95,12 @@ def test_entity_recall_ignores_direction_and_normalizes():
     assert one(ds(triples=[], entities=["가", "나"], gold_entities=["가", "다"]), GraphEntityRecall())["score"] == 0.5
 
 
-def vote(score, *evidence, source="?", target="?"):
-    return {"asked_source": source, "asked_target": target, "evidence": list(evidence), "reason": "r", "score": score}
+def need(*patterns):
+    return {"patterns": [dict(zip(("source", "relation", "target"), p)) for p in patterns]}
+
+
+def vote(score, *evidence):
+    return {"evidence": list(evidence), "reason": "r", "score": score}
 
 
 def test_relevance_evidence_numbers():
@@ -106,15 +110,21 @@ def test_relevance_evidence_numbers():
 
 
 def test_direction_is_checked_by_code():
-    back = [A[::-1]]                                                       # 영 제30조 -위임-> 법 제29조
-    r = one(ds(triples=back), GraphContextRelevance(), Judge(*[vote(2, 1, source="법 제29조")] * 2))
-    assert r["score"] == 0 and r["details"]["direction_fixed"]
-    assert one(ds(triples=[A, B]), GraphContextRelevance(), Judge(*[vote(2, 1, 2, source="법 제29조")] * 2))["score"] == 1     # 이어진 경로
-    assert one(ds(triples=[A]), GraphContextRelevance(), Judge(*[vote(2, 1, target="영 제30조")] * 2))["score"] == 1
-    assert one(ds(triples=[A]), GraphContextRelevance(), Judge(*[vote(2, 1, source="개인정보 보호법 29조")] * 2))["score"] == 1   # 이름이 다르면 건드리지 않음
-    c = claim("supported", [1], source="법 제29조", target="영 제30조")
-    assert one(ds(triples=back), GraphFaithfulness(), fj(c))["details"]["items"][0]["label"] == "contradicted"
-    assert one(ds(triples=[A]), GraphFaithfulness(), fj(c))["score"] == 1
+    back, M = [A[::-1]], {"위임": "맡긴 쪽 -> 맡은 쪽"}
+    rel = lambda triples, *p: one(ds(triples=triples), GraphContextRelevance(M), Judge(vote(2, 1), vote(2, 1), need(*p)))
+    r = rel(back, ("법 제29조", "위임", "?"))
+    assert r["score"] == 0 and r["details"]["reversed"] == ["법 제29조 -위임-> ?"]
+    assert rel([A, B], ("법 제29조", "위임", "?"), ("?", "위임", "고시"))["score"] == 1
+    assert rel([A], ("'법 제29조'", "위임", "?"))["score"] == 1                          # 따옴표 · 공백
+    assert rel(back, ("법 제29조", "모르는 관계", "?"))["score"] == 1                      # 뜻을 적지 않은 관계는 건드리지 않음
+    assert rel([A], ("전혀 다른 이름", "위임", "?"))["score"] == 1                        # 거꾸로 있는 것도 아니면 건드리지 않음
+    j = Judge(vote(2, 1), vote(2, 1))
+    assert one(ds(triples=back), GraphContextRelevance(), j)["score"] == 1 and len(j.sent) == 2      # 뜻이 없으면 확인하지 않음(두 번만 부름)
+    c = claim("supported", [1], source="법 제29조", relation="위임", target="영 제30조")
+    f = lambda triples, *cs, m=M: one(ds(triples=triples), GraphFaithfulness(m), fj(*cs))
+    assert f(back, c)["details"]["items"][0]["label"] == "contradicted"
+    assert f([A], c)["score"] == 1 and f(back, c, m=None)["score"] == 1
+    assert f([A], {**c, "label": "not_in_evidence", "evidence": []})["score"] == 1            # 같은 관계가 있으면 코드가 지지로
 
 
 def test_paths_only_and_text_only_are_searches():
@@ -175,7 +185,7 @@ def test_pass_table_for_own_metrics():
 
 
 def test_context_relevance_two_votes_and_failures():
-    j = Judge(vote(2, 1, 2), vote(1, 1))
+    j = Judge(vote(2, 1, 2), vote(1, 1), need(("법 제29조", "위임", "?")))
     r = one(ds(triples=[A, B]), GraphContextRelevance(meanings={"위임": "맡김"}), j)
     assert r["score"] == 0.75 and r["verdict"] == "pass" and [v["score"] for v in r["details"]["votes"]] == [2, 1]
     assert "[1] 법 제29조 -위임-> 영 제30조" in j.sent[0][1].content and "- 위임: 맡김" in j.sent[0][1].content
@@ -187,13 +197,13 @@ def test_context_relevance_two_votes_and_failures():
 
 
 # ---------------------------------------------------------------- 답
-def claim(label, evidence=(), text="c", source="", target=""):
-    return {"claim": text, "source": source, "target": target, "label": label, "evidence": list(evidence)}
+def claim(label, evidence=(), text="c", source="", relation="", target=""):
+    return {"claim": text, "source": source, "relation": relation, "target": target, "label": label, "evidence": list(evidence)}
 
 
 def fj(*claims):
     """주장 뽑기 -> 판정 두 번 부르는 가짜 판정 모델"""
-    return Judge({"claims": [{k: c[k] for k in ("claim", "source", "target")} for c in claims]},
+    return Judge({"claims": [{k: c[k] for k in ("claim", "source", "relation", "target")} for c in claims]},
                  {"items": [{"index": i, "reason": "r", "label": c["label"], "evidence": c["evidence"]} for i, c in enumerate(claims, 1)]})
 
 
@@ -211,7 +221,7 @@ def test_faithfulness_claims_without_evidence_and_all_judged():
     j = fj(claim("supported", [1]))
     one(ds(triples=[A]), GraphFaithfulness(), j)
     assert "위임" not in j.sent[0][1].content.split("질문:")[1].split("답:")[1] and "[1]" not in j.sent[0][1].content      # 주장을 뽑을 때 근거를 보여 주지 않음
-    j = Judge({"claims": [{"claim": "a", "source": "", "target": ""}] * 2}, {"items": [{"index": 1, "reason": "r", "label": "supported", "evidence": [1]}]})
+    j = Judge({"claims": [{"claim": "a", "source": "", "relation": "", "target": ""}] * 2}, {"items": [{"index": 1, "reason": "r", "label": "supported", "evidence": [1]}]})
     assert one(ds(triples=[A]), GraphFaithfulness(), j)["status"] == "error"                                              # 판정 빠짐
 
 
